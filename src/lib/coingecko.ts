@@ -243,10 +243,12 @@ export function enrichSectors(categories: RawCategory[]): NarrativeSector[] {
 
 interface SeedSnapshot {
   captured_at: string;
+  study_pool_count?: number;
   trending_pools: RawOnchainPool[];
   new_pools: RawOnchainPool[];
   categories: RawCategory[];
   solana_markets: SolanaEcosystemCoin[];
+  ohlcv_by_pool?: Record<string, number[][]>;
   sample_ohlcv?: { pool_address: string; list: number[][] };
 }
 
@@ -317,7 +319,8 @@ export async function fetchMarketBundle(forceRefresh = false): Promise<MarketBun
   }
 
   try {
-    const [trendingRes, newRes, catsRes, solRes] = await Promise.all([
+    const [seedRes, trendingRes, newRes, catsRes, solRes] = await Promise.all([
+      fetch('/seed-snapshot.json').then((r) => (r.ok ? (r.json() as Promise<SeedSnapshot>) : null)).catch(() => null),
       fetchCgJson<{ data: RawOnchainPool[] }>('/onchain/networks/solana/trending_pools?page=1', settings),
       fetchCgJson<{ data: RawOnchainPool[] }>('/onchain/networks/solana/new_pools?page=1', settings),
       fetchCgJson<RawCategory[]>('/coins/categories', settings),
@@ -330,14 +333,18 @@ export async function fetchMarketBundle(forceRefresh = false): Promise<MarketBun
     const wantedCats = new Set(Object.keys(SECTOR_SHORT_NAMES));
     const filteredCats = (catsRes || []).filter((c) => wantedCats.has(c.id));
 
+    // Merge live real-time pools first, enriched with the Megafilter multi-cohort study dataset
+    const mergedTrending = [...(trendingRes.data || []), ...(seedRes?.trending_pools || [])];
+    const mergedNew = [...(newRes.data || []), ...(seedRes?.new_pools || [])];
+
     const bundle = assembleBundle(
-      trendingRes.data || [],
-      newRes.data || [],
+      mergedTrending,
+      mergedNew,
       filteredCats,
       solRes || [],
       new Date().toISOString(),
       'live_api',
-      tierLabel,
+      `${tierLabel} + Megafilter Cohort Study`,
     );
     localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify({ ts: Date.now(), bundle }));
     return bundle;
@@ -389,6 +396,16 @@ export async function fetchPoolHourlyOhlcv(poolAddress: string): Promise<number[
         const gtJson = (await gtRes.json()) as { data?: { attributes?: { ohlcv_list?: number[][] } } };
         const gtList = gtJson.data?.attributes?.ohlcv_list ?? [];
         if (gtList.length > 0) return gtList;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const seedRes = await fetch('/seed-snapshot.json');
+      if (seedRes.ok) {
+        const seed = (await seedRes.json()) as SeedSnapshot;
+        const preloaded = seed.ohlcv_by_pool?.[poolAddress];
+        if (preloaded && preloaded.length > 0) return preloaded;
       }
     } catch {
       // ignore

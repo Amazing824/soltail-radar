@@ -26,6 +26,7 @@ Data powered by [CoinGecko API](https://www.coingecko.com/en/api).
 
 All core analytics are driven by real CoinGecko endpoints (`src/lib/coingecko.ts`), supporting zero-config Public v3 access, Demo keys, and Hackathon **Analyst / Pro keys** (`pro-api.coingecko.com`):
 
+- `GET /onchain/pools/megafilter` *(Analyst Plan Exclusive via `npm run study`)* — Multi-cohort empirical scan across `<24h`, `1-7d`, `7-30d`, and `>30d` pool creation windows and Solana DEX venues (`pumpswap`, `raydium`, `meteora`, `orca`), merged seamlessly with live browser feeds.
 - `GET /onchain/networks/solana/trending_pools` — Live trending Solana DEX pools, multi-timeframe price changes (`5m` to `24h`), 24h buy/sell counts, `unique_traders`, `fdv_usd`, `reserve_in_usd`, and DEX venue relationships.
 - `GET /onchain/networks/solana/new_pools` — Newly launched Solana long-tail pools for `<24h` launchpad attrition and liquidity retention benchmarking.
 - `GET /onchain/networks/solana/pools/{address}/ohlcv/hour?limit=36` — On-demand hourly OHLCV candles rendered in the Pool Microstructure Inspector and standalone writer embed cards.

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "study": "node scripts/run-megafilter-study.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
