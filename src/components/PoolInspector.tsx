@@ -61,8 +61,8 @@ export const PoolInspector: React.FC<Props> = ({ pool, orderUsd }) => {
   const estimatedSlippagePct = Math.min(99.9, (orderUsd / (oneSideReserve + orderUsd)) * 100);
 
   const handleCopyEmbed = () => {
-    const origin = window.location.origin;
-    const snippet = `<iframe src="${origin}/?embed=${pool.address}" width="420" height="340" style="border:1px solid #27272a;border-radius:8px;" title="${pool.name} Live Liquidity Card (Powered by CoinGecko API)"></iframe>`;
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const snippet = `<iframe src="${baseUrl}?embed=${pool.address}" width="420" height="340" style="border:1px solid #27272a;border-radius:8px;" title="${pool.name} Live Liquidity Card (Powered by CoinGecko API)"></iframe>`;
     navigator.clipboard.writeText(snippet);
     setCopiedEmbed(true);
     setTimeout(() => setCopiedEmbed(false), 2200);

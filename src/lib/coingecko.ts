@@ -277,7 +277,7 @@ interface SeedSnapshot {
 let cachedSeedPromise: Promise<SeedSnapshot | null> | null = null;
 function loadSeedSnapshot(): Promise<SeedSnapshot | null> {
   if (!cachedSeedPromise) {
-    cachedSeedPromise = fetch('/seed-snapshot.json')
+    cachedSeedPromise = fetch(`${import.meta.env.BASE_URL}seed-snapshot.json`)
       .then((r) => (r.ok ? (r.json() as Promise<SeedSnapshot>) : null))
       .catch(() => null);
   }
