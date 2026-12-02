@@ -295,6 +295,43 @@ body {
 }
 
 /* Main Analytical 2-Column Asymmetric Grid */
+.findings-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.finding-item {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--accent-jade);
+  border-radius: 6px;
+  padding: 11px 14px;
+  font-size: 0.81rem;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.finding-tag {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-jade);
+  font-weight: 600;
+}
+
+.sortable-th {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sortable-th:hover {
+  color: var(--text-primary);
+}
+
 .analytics-grid {
   display: grid;
   grid-template-columns: 6fr 6fr;
@@ -527,6 +564,7 @@ body {
 
 @media (max-width: 1080px) {
   .hero-split,
+  .findings-strip,
   .analytics-grid,
   .explorer-split {
     grid-template-columns: 1fr;

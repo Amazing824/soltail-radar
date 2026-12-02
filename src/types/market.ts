@@ -75,8 +75,25 @@ export interface EnrichedPool {
   organicDispersionPct: number;
   buyPressurePct: number;
   survivalScore: number;
-  verdict: 'Verified Deep Survivor' | 'Active Momentum' | 'Thin Liquidity Watch' | 'Paper FDV Trap';
+  washSuspect: boolean;
+  phantomSpoof: boolean;
+  verdict:
+    | 'Verified Deep Survivor'
+    | 'Active Momentum'
+    | 'Thin Liquidity Watch'
+    | 'Paper FDV Trap'
+    | 'Phantom CLMM Spoof';
   maxSafeOrderUsd2PctImpact: number;
+}
+
+export interface TokenOnchainIntel {
+  symbol: string;
+  gtScore: number | null;
+  holderCount: number | null;
+  top10Pct: number | null;
+  top20Pct: number | null;
+  mintAuthorityRevoked: boolean | null;
+  freezeAuthorityRevoked: boolean | null;
 }
 
 export interface RawCategory {

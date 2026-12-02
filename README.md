@@ -10,15 +10,17 @@ Data powered by [CoinGecko API](https://www.coingecko.com/en/api).
 
 ## Key Analytical Insights ("Show What the Numbers Mean")
 
-1. **Long-Tail Survival Score (0–100) & Paper-FDV Trap Detection**
+1. **Long-Tail Survival Score (0–100), Paper-FDV Trap & Wash-Loop Detection**
    - Combines 4 transparent orthogonal factors: **AMM Reserve Depth** (35 pts), **Liquidity-to-FDV Backing %** (25 pts), **Organic Trader Dispersion** (`unique_traders / total_tx` to penalize single-wallet wash loops, 20 pts), and **Lindy Pool Age + Orderflow Balance** (20 pts).
-   - Flags pools sporting `>$1M` headline FDV on `<1.2%` real reserve backing as **Paper-FDV Traps**.
-2. **Pool Age Cohort & Launchpad / DEX Venue Survival Study**
-   - Segments active and newly created Solana pools into `<24h (Launch)`, `1–7d (Attrition Cliff)`, `7–30d (Retained)`, and `>30d (Lindy)` cohorts and compares median reserve depth and trader dispersion across **PumpSwap, Raydium, Meteora, and Orca**.
-3. **Narrative Relative Rotation Matrix (RRG Quadrants)**
-   - Maps 24h market-cap momentum against volume-to-market-cap velocity across **Solana Meme, Tokenized RWA, AI Agents, DePIN, DeFi, and DEX Infrastructure** into `Leading`, `Improving`, `Weakening`, and `Lagging` quadrants.
-4. **Live Writer Embeds & Auto-Generated Data Stories**
-   - Every Solana pool can be exported as a drop-in live `<iframe>` widget (`/?embed=<pool_address>`) for newsletters and research blogs, plus a deterministic **Shareable Market Brief** ready for X.
+   - Flags pools sporting `>$1M` headline FDV on `<1.2%` real reserve backing as **Paper-FDV Traps**, and flags pools firing `>=18 tx/wallet` on `>=$25K` 24h volume as **Wash-Loop Suspects**.
+2. **SPL Supply Concentration & Authority Audit**
+   - Audits base SPL tokens via CoinGecko Onchain token intelligence (`holders.count`, **Top-10 Whale %**, **SPL Mint & Freeze Authority** revocation status, and **CoinGecko GT Trust Score**) alongside hourly **36h OHLCV Candlesticks + Volume Microstructure**.
+3. **Pool Age Cohort & Launchpad / DEX Venue Survival Study**
+   - Segments hundreds of active and newly created Solana pools into `<24h (Launch)`, `1–7d (Attrition Cliff)`, `7–30d (Retained)`, and `>30d (Lindy)` cohorts and compares median reserve depth and trader dispersion across **PumpSwap, Raydium, Raydium CLMM, Meteora, and Orca**.
+4. **Narrative Relative Rotation Matrix (RRG Quadrants)**
+   - Maps 24h market-cap momentum against volume-to-market-cap velocity across **Solana Meme, Tokenized RWA, AI Agents, DePIN, DeFi, and DEX Infrastructure** into `Leading`, `Improving`, `Weakening`, and `Lagging` quadrants, paired with live Solana ecosystem bellwethers.
+5. **Live Writer Embeds, One-Click CSV & Auto-Generated Data Stories**
+   - Every Solana pool can be exported as a drop-in live `<iframe>` widget (`/?embed=<pool_address>`) for newsletters and research blogs, exported to **CSV**, downloaded as a **Markdown Research Report**, or shared directly on X.
 
 ---
 
@@ -26,13 +28,14 @@ Data powered by [CoinGecko API](https://www.coingecko.com/en/api).
 
 All core analytics are driven by real CoinGecko endpoints (`src/lib/coingecko.ts`), supporting zero-config Public v3 access, Demo keys, and Hackathon **Analyst / Pro keys** (`pro-api.coingecko.com`):
 
-- `GET /onchain/pools/megafilter` *(Analyst Plan Exclusive via `npm run study`)* — Multi-cohort empirical scan across `<24h`, `1-7d`, `7-30d`, and `>30d` pool creation windows and Solana DEX venues (`pumpswap`, `raydium`, `meteora`, `orca`), merged seamlessly with live browser feeds.
+- `GET /onchain/pools/megafilter` *(Analyst Plan Exclusive via `npm run study`)* — Multi-cohort empirical scan across `<24h`, `1-7d`, `7-30d`, and `>30d` pool creation windows and Solana DEX venues (`pumpswap`, `raydium`, `raydium-clmm`, `meteora`, `orca`), merged seamlessly with live browser feeds.
+- `GET /onchain/networks/solana/tokens/{address}/info` — SPL token holder count, Top-10 whale concentration %, Mint/Freeze authority status, and CoinGecko GT Trust Score.
 - `GET /onchain/networks/solana/trending_pools` — Live trending Solana DEX pools, multi-timeframe price changes (`5m` to `24h`), 24h buy/sell counts, `unique_traders`, `fdv_usd`, `reserve_in_usd`, and DEX venue relationships.
 - `GET /onchain/networks/solana/new_pools` — Newly launched Solana long-tail pools for `<24h` launchpad attrition and liquidity retention benchmarking.
-- `GET /onchain/networks/solana/pools/{address}/ohlcv/hour?limit=36` — On-demand hourly OHLCV candles rendered in the Pool Microstructure Inspector and standalone writer embed cards.
+- `GET /onchain/networks/solana/pools/{address}/ohlcv/hour?limit=36` — On-demand hourly OHLCV candlesticks + volume bars rendered in the Pool Microstructure Inspector and standalone writer embed cards.
 - `GET /coins/categories` — Cross-sector market cap, 24h market-cap delta, and 24h volume used to compute Relative Rotation Quadrants.
-- `GET /coins/markets?vs_currency=usd&category=solana-ecosystem` — Live SOL benchmark pricing and ecosystem liquidity leaders.
-- **Resilient Caching:** Uses a 90-second `localStorage` cache plus a timestamped real CoinGecko snapshot fallback (`public/seed-snapshot.json`) so judges never hit blank screens under public rate limits.
+- `GET /coins/markets?vs_currency=usd&category=solana-ecosystem` — Live SOL benchmark pricing and ecosystem liquidity bellwethers.
+- **Resilient Caching:** Uses a 90-second `localStorage` cache plus a timestamped real CoinGecko empirical dataset (`public/seed-snapshot.json`) so judges never hit blank screens under public rate limits.
 
 ---
 
@@ -54,7 +57,7 @@ All core analytics are driven by real CoinGecko endpoints (`src/lib/coingecko.ts
 
 ```bash
 # 1. Clone repository and enter directory
-git clone <YOUR_GITHUB_REPO_URL>
+git clone https://github.com/Amazing824/soltail-radar.git
 cd soltail-radar
 
 # 2. Copy environment template (optional — works without keys out of the box)
@@ -78,7 +81,14 @@ npm run preview
 
 ## Screenshots
 
-*(Screenshots stored under `./docs/screenshots/` for hackathon submission)*
-- `docs/screenshots/01-overview-terminal.png` — Full cockpit overview, KPI strip, and Solana Wallet Slippage Guardrail
-- `docs/screenshots/02-rotation-and-survival.png` — Narrative Relative Rotation Quadrant & DEX Venue Survival Study
-- `docs/screenshots/03-pool-inspector-ohlcv.png` — Onchain Pool Scanner, Hourly OHLCV Inspector & Auto-Generated Brief
+### 1. Terminal Overview, KPI Strip & Solana Wallet Slippage Guardrail
+![SolTail Radar Overview](docs/screenshots/01-overview-terminal.png)
+
+### 2. Narrative Relative Rotation Quadrant & DEX Venue Survival Study
+![Narrative Rotation and DEX Survival](docs/screenshots/02-rotation-and-survival.png)
+
+### 3. Onchain Pool Scanner, 36h OHLCV Candlesticks & SPL Whale Concentration Audit
+![Pool Inspector and OHLCV Candlesticks](docs/screenshots/03-pool-inspector-ohlcv.png)
+
+### 4. Standalone Live Writer Embed Card (`/?embed=<pool_address>`)
+![Standalone Writer Embed Widget](docs/screenshots/04-writer-embed-card.png)

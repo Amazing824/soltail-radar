@@ -2,8 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  ArrowDownUp,
   Check,
   Copy,
+  Download,
   KeyRound,
   RefreshCw,
   Share2,
@@ -11,6 +13,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  buildPoolsCsv,
   fetchMarketBundle,
   generateAnalystBrief,
   loadApiSettings,
@@ -28,7 +31,8 @@ import { NarrativeQuadrant } from './components/NarrativeQuadrant';
 import { DexSurvivalPanel } from './components/DexSurvivalPanel';
 import { PoolInspector } from './components/PoolInspector';
 
-type FilterMode = 'all' | 'survivors' | 'new_24h' | 'traps';
+type FilterMode = 'all' | 'survivors' | 'new_24h' | 'traps' | 'wash';
+type SortField = 'survivalScore' | 'reserveUsd' | 'liquidityToFdvPct' | 'volume24hUsd' | 'uniqueTraders24h' | 'ageHours';
 
 export const App: React.FC = () => {
   const queryClient = useQueryClient();
@@ -37,6 +41,9 @@ export const App: React.FC = () => {
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [dexFilter, setDexFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortField, setSortField] = useState<SortField>('survivalScore');
+  const [sortDesc, setSortDesc] = useState<boolean>(true);
+  const [rowLimit, setRowLimit] = useState<number>(60);
   const [selectedAddress, setSelectedAddress] = useState<string | null>(embedPoolAddr);
 
   // Solana wallet & trade sizing state
@@ -62,11 +69,18 @@ export const App: React.FC = () => {
 
   const filteredPools = useMemo(() => {
     if (!bundle) return [];
+    const dir = sortDesc ? -1 : 1;
     return bundle.pools
       .filter((p) => {
         if (filterMode === 'survivors' && p.verdict !== 'Verified Deep Survivor') return false;
         if (filterMode === 'new_24h' && p.ageBucket !== '<24h') return false;
-        if (filterMode === 'traps' && p.verdict !== 'Paper FDV Trap') return false;
+        if (
+          filterMode === 'traps' &&
+          p.verdict !== 'Paper FDV Trap' &&
+          p.verdict !== 'Phantom CLMM Spoof'
+        )
+          return false;
+        if (filterMode === 'wash' && !p.washSuspect) return false;
         if (dexFilter !== 'all' && p.dexId !== dexFilter) return false;
         if (searchQuery.trim()) {
           const q = searchQuery.trim().toLowerCase();
@@ -78,8 +92,17 @@ export const App: React.FC = () => {
         }
         return true;
       })
-      .sort((a, b) => b.survivalScore - a.survivalScore);
-  }, [bundle, filterMode, dexFilter, searchQuery]);
+      .sort((a, b) => (a[sortField] - b[sortField]) * dir);
+  }, [bundle, filterMode, dexFilter, searchQuery, sortField, sortDesc]);
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDesc((prev) => !prev);
+    } else {
+      setSortField(field);
+      setSortDesc(true);
+    }
+  };
 
   const activePool: EnrichedPool | null = useMemo(() => {
     if (!bundle || bundle.pools.length === 0) return null;
@@ -151,6 +174,30 @@ export const App: React.FC = () => {
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const handleExportCsv = () => {
+    if (!bundle) return;
+    const csv = buildPoolsCsv(filteredPools);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `soltail-radar-pools-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadMarkdown = () => {
+    if (!bundle) return;
+    const md = `# SolTail Radar — Empirical Market Brief\n\n\`\`\`text\n${analystBrief}\n\`\`\`\n`;
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `soltail-market-brief-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   // Dedicated Writer Embed Widget View (?embed=<poolAddress>)
   if (embedPoolAddr && bundle) {
     const embedPool = bundle.pools.find((p) => p.address === embedPoolAddr) ?? bundle.pools[0];
@@ -168,8 +215,17 @@ export const App: React.FC = () => {
   }
 
   const deepCount = bundle?.pools.filter((p) => p.verdict === 'Verified Deep Survivor').length ?? 0;
-  const trapCount = bundle?.pools.filter((p) => p.verdict === 'Paper FDV Trap').length ?? 0;
-  const totalTrackedReserve = bundle?.pools.reduce((s, p) => s + p.reserveUsd, 0) ?? 0;
+  const trapCount =
+    bundle?.pools.filter((p) => p.verdict === 'Paper FDV Trap' || p.verdict === 'Phantom CLMM Spoof').length ?? 0;
+  const spoofCount = bundle?.pools.filter((p) => p.phantomSpoof).length ?? 0;
+  const washCount = bundle?.pools.filter((p) => p.washSuspect).length ?? 0;
+  const over1mFdvPools = bundle?.pools.filter((p) => !p.phantomSpoof && p.fdvUsd >= 1_000_000) ?? [];
+  const over1mTrapPct =
+    over1mFdvPools.length > 0
+      ? Math.round((over1mFdvPools.filter((p) => p.liquidityToFdvPct < 1.2).length / over1mFdvPools.length) * 100)
+      : 0;
+  const totalTrackedReserve =
+    bundle?.pools.filter((p) => !p.phantomSpoof).reduce((s, p) => s + p.reserveUsd, 0) ?? 0;
 
   return (
     <div className="app-shell">
@@ -245,16 +301,16 @@ export const App: React.FC = () => {
               <div className="kpi-sub">Score &ge;72 &amp; &ge;$100K depth</div>
             </div>
             <div>
-              <div className="kpi-label">Paper-FDV Traps</div>
+              <div className="kpi-label">Traps &amp; CLMM Spoofs</div>
               <div className="kpi-value" style={{ color: 'var(--risk-coral)' }}>
                 {bundle ? trapCount : '--'}
               </div>
-              <div className="kpi-sub">&gt;$1M FDV on &lt;1.2% reserve</div>
+              <div className="kpi-sub">{spoofCount} CLMM spoofs quarantined</div>
             </div>
             <div>
-              <div className="kpi-label">Tracked Pool Depth</div>
+              <div className="kpi-label">Verified Pool Depth</div>
               <div className="kpi-value">{bundle ? fmtUsd(totalTrackedReserve) : '--'}</div>
-              <div className="kpi-sub">Two-sided AMM liquidity</div>
+              <div className="kpi-sub">Spoof-adjusted AMM liquidity</div>
             </div>
           </div>
         </section>
@@ -341,10 +397,37 @@ export const App: React.FC = () => {
 
       {/* Two-Column Core Research Studies */}
       {bundle && (
-        <div className="analytics-grid">
-          <NarrativeQuadrant sectors={bundle.sectors} />
-          <DexSurvivalPanel pools={bundle.pools} dexSummaries={bundle.dexSummaries} />
-        </div>
+        <>
+          <div className="findings-strip" role="region" aria-label="Empirical findings summary">
+            <div className="finding-item">
+              <span className="finding-tag">Finding 01 &middot; Paper-FDV Illusion</span>
+              <span>
+                Among <strong>{over1mFdvPools.length}</strong> Solana pools quoting &ge;$1M FDV,{' '}
+                <strong style={{ color: 'var(--risk-coral)' }}>{over1mTrapPct}%</strong> hold &lt;1.2% real AMM reserve backing.
+              </span>
+            </div>
+            <div className="finding-item">
+              <span className="finding-tag">Finding 02 &middot; CLMM Spoof &amp; Wash Loops</span>
+              <span>
+                <strong style={{ color: 'var(--risk-coral)' }}>{spoofCount}</strong> single-sided CLMM phantom-reserve
+                spoofs quarantined; <strong style={{ color: 'var(--risk-amber)' }}>{washCount}</strong> pools flag
+                &ge;18 tx/wallet wash loops.
+              </span>
+            </div>
+            <div className="finding-item">
+              <span className="finding-tag">Finding 03 &middot; True Exit Depth</span>
+              <span>
+                Only <strong style={{ color: 'var(--accent-jade)' }}>{deepCount}</strong> of{' '}
+                <strong>{bundle.pools.length}</strong> audited pools pass both &ge;72 survival score and &ge;$100K two-sided liquidity.
+              </span>
+            </div>
+          </div>
+
+          <div className="analytics-grid">
+            <NarrativeQuadrant sectors={bundle.sectors} topCoins={bundle.topSolanaCoins} />
+            <DexSurvivalPanel pools={bundle.pools} dexSummaries={bundle.dexSummaries} />
+          </div>
+        </>
       )}
 
       {/* Long-Tail Pool Survival Scanner + Inspector Split */}
@@ -356,19 +439,24 @@ export const App: React.FC = () => {
                 Onchain Pool Survival &amp; Liquidity Trap Scanner
               </h2>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                Click any pool row to load CoinGecko hourly OHLCV, trader dispersion, and iframe embed code
+                Click column headers to sort &middot; Click any pool row to inspect 36h candlesticks, SPL holder whales &amp; iframe embed
               </div>
             </div>
+            <button type="button" className="btn" onClick={handleExportCsv} style={{ minHeight: 34, fontSize: '0.78rem' }}>
+              <Download size={13} />
+              Export CSV ({filteredPools.length})
+            </button>
           </div>
 
           <div className="filter-bar">
             <div className="chip-group" role="group" aria-label="Pool verdict filter">
               {(
                 [
-                  ['all', 'All Pools'],
-                  ['survivors', 'Verified Survivors'],
-                  ['new_24h', 'New <24h Cohort'],
-                  ['traps', 'Paper-FDV Traps'],
+                  ['all', `All (${bundle?.pools.length ?? 0})`],
+                  ['survivors', `Survivors (${deepCount})`],
+                  ['new_24h', 'New <24h'],
+                  ['traps', `Paper-FDV Traps (${trapCount})`],
+                  ['wash', `Wash Suspects (${washCount})`],
                 ] as Array<[FilterMode, string]>
               ).map(([mode, label]) => (
                 <button
@@ -414,23 +502,35 @@ export const App: React.FC = () => {
               <thead>
                 <tr>
                   <th>Pool / Venue</th>
-                  <th className="num">Age</th>
-                  <th className="num">Reserve Depth</th>
-                  <th className="num">FDV Backing</th>
-                  <th className="num">24h Vol</th>
+                  <th className="num sortable-th" onClick={() => toggleSort('ageHours')}>
+                    Age <ArrowDownUp size={11} />
+                  </th>
+                  <th className="num sortable-th" onClick={() => toggleSort('reserveUsd')}>
+                    Reserve Depth <ArrowDownUp size={11} />
+                  </th>
+                  <th className="num sortable-th" onClick={() => toggleSort('liquidityToFdvPct')}>
+                    FDV Backing <ArrowDownUp size={11} />
+                  </th>
+                  <th className="num sortable-th" onClick={() => toggleSort('volume24hUsd')}>
+                    24h Vol <ArrowDownUp size={11} />
+                  </th>
                   <th className="num">24h Chg</th>
-                  <th className="num">Unique Traders</th>
-                  <th className="num">Survival</th>
+                  <th className="num sortable-th" onClick={() => toggleSort('uniqueTraders24h')}>
+                    Unique Traders <ArrowDownUp size={11} />
+                  </th>
+                  <th className="num sortable-th" onClick={() => toggleSort('survivalScore')}>
+                    Survival <ArrowDownUp size={11} />
+                  </th>
                   <th>Structure Verdict</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredPools.map((p) => {
+                {filteredPools.slice(0, rowLimit).map((p) => {
                   const isSelected = activePool?.address === p.address;
                   const verdictClass =
                     p.verdict === 'Verified Deep Survivor'
                       ? 'v-survivor'
-                      : p.verdict === 'Paper FDV Trap'
+                      : p.verdict === 'Paper FDV Trap' || p.verdict === 'Phantom CLMM Spoof'
                         ? 'v-trap'
                         : p.verdict === 'Active Momentum'
                           ? 'v-momentum'
@@ -475,7 +575,9 @@ export const App: React.FC = () => {
                       </td>
                       <td>
                         <span className={`verdict-badge ${verdictClass}`}>
-                          {p.verdict === 'Paper FDV Trap' && <ShieldAlert size={11} style={{ marginRight: 4, verticalAlign: -1 }} />}
+                          {(p.verdict === 'Paper FDV Trap' || p.verdict === 'Phantom CLMM Spoof') && (
+                            <ShieldAlert size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
+                          )}
                           {p.verdict}
                         </span>
                       </td>
@@ -485,6 +587,36 @@ export const App: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {filteredPools.length > 60 && (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingTop: 12,
+                fontSize: '0.78rem',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span className="mono">
+                Showing {Math.min(rowLimit, filteredPools.length)} of {filteredPools.length} matching Solana pools
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {[60, 180, 1000].map((limit) => (
+                  <button
+                    key={limit}
+                    type="button"
+                    className={`filter-chip ${rowLimit === limit ? 'active' : ''}`}
+                    style={{ minHeight: 30, fontSize: '0.75rem' }}
+                    onClick={() => setRowLimit(limit)}
+                  >
+                    {limit >= 1000 ? 'Show All' : `Top ${limit}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
 
         <PoolInspector pool={activePool} orderUsd={orderUsd} />
@@ -502,7 +634,11 @@ export const App: React.FC = () => {
                 Synthesized deterministically from live CoinGecko category momentum and Solana DEX survival cohorts
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn" onClick={handleDownloadMarkdown}>
+                <Download size={14} />
+                Download .MD
+              </button>
               <button type="button" className="btn" onClick={handleCopyBrief}>
                 {copiedBrief ? <Check size={14} /> : <Copy size={14} />}
                 {copiedBrief ? 'Copied Brief' : 'Copy Research Note'}

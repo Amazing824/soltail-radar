@@ -7,6 +7,7 @@ import type {
   RawCategory,
   RawOnchainPool,
   SolanaEcosystemCoin,
+  TokenOnchainIntel,
 } from '../types/market';
 
 const STORAGE_CACHE_KEY = 'soltail_radar_bundle_v1';
@@ -39,13 +40,20 @@ export function saveApiSettings(settings: ApiSettings): void {
 }
 
 function buildCoinGeckoRequest(path: string, settings: ApiSettings): { url: string; headers: HeadersInit } {
-  const isPro = settings.apiKey.length > 0 && settings.tier === 'pro';
-  const base = isPro ? 'https://pro-api.coingecko.com/api/v3' : 'https://api.coingecko.com/api/v3';
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (settings.apiKey) {
+  if (settings.apiKey.length > 0) {
+    const isPro = settings.tier === 'pro';
+    const base = isPro ? 'https://pro-api.coingecko.com/api/v3' : 'https://api.coingecko.com/api/v3';
     headers[isPro ? 'x-cg-pro-api-key' : 'x-cg-demo-api-key'] = settings.apiKey;
+    return { url: `${base}${path}`, headers };
   }
-  return { url: `${base}${path}`, headers };
+  // Unkeyed browser mode: CoinGecko /onchain/* on api.coingecko.com requires a key header,
+  // whereas CoinGecko's public GeckoTerminal v2 mirror serves identical JSON:API schema keyless with CORS.
+  if (path.startsWith('/onchain/')) {
+    const gtPath = path.replace(/^\/onchain/, '');
+    return { url: `https://api.geckoterminal.com/api/v2${gtPath}`, headers };
+  }
+  return { url: `https://api.coingecko.com/api/v3${path}`, headers };
 }
 
 async function fetchCgJson<T>(path: string, settings: ApiSettings): Promise<T> {
@@ -103,19 +111,29 @@ export function enrichPool(raw: RawOnchainPool, sourceBucket: 'trending' | 'newl
   const agePts = ageHours >= 720 ? 12 : ageHours >= 168 ? 9 : ageHours >= 24 ? 5 : 2;
   const flowBalancePts = clamp(1 - Math.abs(buyPressurePct - 53) / 40, 0, 1) * 8;
 
-  const survivalScore = Math.round(clamp(depthPts + backingPts + organicPts + agePts + flowBalancePts, 0, 100));
+  // Detect single-sided CLMM phantom-reserve spoofs (fake tokens placing >80% of FDV single-sided with <50 wallets)
+  const phantomSpoof =
+    (reserveUsd > 20_000_000 && (liquidityToFdvPct > 80 || uniqueTraders24h < 50)) ||
+    (reserveUsd > 5_000_000 && uniqueTraders24h < 20 && turnover24hRatio < 0.02) ||
+    (reserveUsd > 500_000 && uniqueTraders24h < 6);
+
+  const rawScore = Math.round(clamp(depthPts + backingPts + organicPts + agePts + flowBalancePts, 0, 100));
+  const survivalScore = phantomSpoof ? Math.min(12, rawScore) : reserveUsd < 1_000 ? Math.min(18, rawScore) : rawScore;
+  const washSuspect = !phantomSpoof && txPerUniqueTrader >= 18 && volume24hUsd >= 25_000;
 
   let verdict: EnrichedPool['verdict'] = 'Thin Liquidity Watch';
-  if (fdvUsd > 1_000_000 && liquidityToFdvPct < 1.2) {
+  if (phantomSpoof) {
+    verdict = 'Phantom CLMM Spoof';
+  } else if (fdvUsd > 1_000_000 && liquidityToFdvPct < 1.2) {
     verdict = 'Paper FDV Trap';
-  } else if (survivalScore >= 72 && reserveUsd >= 100_000) {
+  } else if (survivalScore >= 72 && reserveUsd >= 100_000 && uniqueTraders24h >= 25) {
     verdict = 'Verified Deep Survivor';
-  } else if (survivalScore >= 50) {
+  } else if (survivalScore >= 50 && reserveUsd >= 10_000) {
     verdict = 'Active Momentum';
   }
 
-  // Constant-product AMM 2% price impact approximation: ~1% of single-sided reserve (~0.5% of total 2-sided reserveUsd)
-  const maxSafeOrderUsd2PctImpact = reserveUsd * 0.01;
+  // Constant-product AMM 2% price impact approximation (0 for single-sided spoofed reserves)
+  const maxSafeOrderUsd2PctImpact = phantomSpoof ? 0 : reserveUsd * 0.01;
 
   const rawMint = raw.relationships?.base_token?.data?.id ?? '';
   const baseMint = rawMint.startsWith('solana_') ? rawMint.slice(7) : rawMint;
@@ -158,6 +176,8 @@ export function enrichPool(raw: RawOnchainPool, sourceBucket: 'trending' | 'newl
     organicDispersionPct,
     buyPressurePct,
     survivalScore,
+    washSuspect,
+    phantomSpoof,
     verdict,
     maxSafeOrderUsd2PctImpact,
   };
@@ -173,6 +193,7 @@ function median(values: number[]): number {
 export function buildDexSummaries(pools: EnrichedPool[]): DexSurvivalSummary[] {
   const byDex = new Map<string, EnrichedPool[]>();
   for (const p of pools) {
+    if (p.phantomSpoof) continue;
     const list = byDex.get(p.dexId) ?? [];
     list.push(p);
     byDex.set(p.dexId, list);
@@ -249,7 +270,18 @@ interface SeedSnapshot {
   categories: RawCategory[];
   solana_markets: SolanaEcosystemCoin[];
   ohlcv_by_pool?: Record<string, number[][]>;
+  token_intel_by_mint?: Record<string, TokenOnchainIntel>;
   sample_ohlcv?: { pool_address: string; list: number[][] };
+}
+
+let cachedSeedPromise: Promise<SeedSnapshot | null> | null = null;
+function loadSeedSnapshot(): Promise<SeedSnapshot | null> {
+  if (!cachedSeedPromise) {
+    cachedSeedPromise = fetch('/seed-snapshot.json')
+      .then((r) => (r.ok ? (r.json() as Promise<SeedSnapshot>) : null))
+      .catch(() => null);
+  }
+  return cachedSeedPromise;
 }
 
 function assembleBundle(
@@ -320,28 +352,41 @@ export async function fetchMarketBundle(forceRefresh = false): Promise<MarketBun
 
   try {
     const [seedRes, trendingRes, newRes, catsRes, solRes] = await Promise.all([
-      fetch('/seed-snapshot.json').then((r) => (r.ok ? (r.json() as Promise<SeedSnapshot>) : null)).catch(() => null),
-      fetchCgJson<{ data: RawOnchainPool[] }>('/onchain/networks/solana/trending_pools?page=1', settings),
-      fetchCgJson<{ data: RawOnchainPool[] }>('/onchain/networks/solana/new_pools?page=1', settings),
-      fetchCgJson<RawCategory[]>('/coins/categories', settings),
+      loadSeedSnapshot(),
+      fetchCgJson<{ data: RawOnchainPool[] }>('/onchain/networks/solana/trending_pools?page=1', settings).catch(
+        () => null,
+      ),
+      fetchCgJson<{ data: RawOnchainPool[] }>('/onchain/networks/solana/new_pools?page=1', settings).catch(() => null),
+      fetchCgJson<RawCategory[]>('/coins/categories', settings).catch(() => null),
       fetchCgJson<SolanaEcosystemCoin[]>(
         '/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=20&page=1&price_change_percentage=24h,7d',
         settings,
-      ),
+      ).catch(() => null),
     ]);
 
+    const gotAnyLive = Boolean(
+      (trendingRes?.data && trendingRes.data.length > 0) ||
+        (newRes?.data && newRes.data.length > 0) ||
+        (catsRes && catsRes.length > 0),
+    );
+    if (!gotAnyLive) {
+      throw new Error('All live endpoints rate-limited; using verified snapshot');
+    }
+
     const wantedCats = new Set(Object.keys(SECTOR_SHORT_NAMES));
-    const filteredCats = (catsRes || []).filter((c) => wantedCats.has(c.id));
+    const sourceCats = catsRes && catsRes.length > 0 ? catsRes : seedRes?.categories || [];
+    const filteredCats = sourceCats.filter((c) => wantedCats.has(c.id));
+    const sourceSol = solRes && solRes.length > 0 ? solRes : seedRes?.solana_markets || [];
 
     // Merge live real-time pools first, enriched with the Megafilter multi-cohort study dataset
-    const mergedTrending = [...(trendingRes.data || []), ...(seedRes?.trending_pools || [])];
-    const mergedNew = [...(newRes.data || []), ...(seedRes?.new_pools || [])];
+    const mergedTrending = [...(trendingRes?.data || []), ...(seedRes?.trending_pools || [])];
+    const mergedNew = [...(newRes?.data || []), ...(seedRes?.new_pools || [])];
 
     const bundle = assembleBundle(
       mergedTrending,
       mergedNew,
       filteredCats,
-      solRes || [],
+      sourceSol,
       new Date().toISOString(),
       'live_api',
       `${tierLabel} + Megafilter Cohort Study`,
@@ -362,22 +407,125 @@ export async function fetchMarketBundle(forceRefresh = false): Promise<MarketBun
       // ignore
     }
 
-    const seedRes = await fetch('/seed-snapshot.json');
-    const seed = (await seedRes.json()) as SeedSnapshot;
+    const seed = await loadSeedSnapshot();
     return assembleBundle(
-      seed.trending_pools || [],
-      seed.new_pools || [],
-      seed.categories || [],
-      seed.solana_markets || [],
-      seed.captured_at || new Date().toISOString(),
+      seed?.trending_pools || [],
+      seed?.new_pools || [],
+      seed?.categories || [],
+      seed?.solana_markets || [],
+      seed?.captured_at || new Date().toISOString(),
       'cached_snapshot',
       'Cached CoinGecko Snapshot (Rate-Limit Fallback)',
     );
   }
 }
 
+function parseRawTokenIntel(attrs: Record<string, unknown> | undefined): TokenOnchainIntel | null {
+  if (!attrs) return null;
+  const holders = attrs.holders as
+    | { count?: number | null; distribution_percentage?: Record<string, string | number | null> }
+    | undefined;
+  const dist = holders?.distribution_percentage;
+  const top10 = dist?.top_10 !== undefined && dist?.top_10 !== null ? num(dist.top_10) : null;
+  const next10 = dist?.['11_20'] !== undefined && dist?.['11_20'] !== null ? num(dist['11_20']) : 0;
+  return {
+    symbol: typeof attrs.symbol === 'string' ? attrs.symbol : 'SPL',
+    gtScore: typeof attrs.gt_score === 'number' ? Math.round(attrs.gt_score * 10) / 10 : null,
+    holderCount: typeof holders?.count === 'number' ? holders.count : null,
+    top10Pct: top10 !== null && top10 > 0 ? Math.round(top10 * 10) / 10 : null,
+    top20Pct: top10 !== null && top10 > 0 ? Math.round((top10 + next10) * 10) / 10 : null,
+    mintAuthorityRevoked:
+      typeof attrs.mint_authority === 'string' ? attrs.mint_authority.toLowerCase() === 'no' : null,
+    freezeAuthorityRevoked:
+      typeof attrs.freeze_authority === 'string' ? attrs.freeze_authority.toLowerCase() === 'no' : null,
+  };
+}
+
+export async function fetchTokenOnchainIntel(baseMint: string): Promise<TokenOnchainIntel | null> {
+  if (!baseMint) return null;
+  const settings = loadApiSettings();
+  if (settings.apiKey) {
+    try {
+      const res = await fetchCgJson<{ data?: { attributes?: Record<string, unknown> } }>(
+        `/onchain/networks/solana/tokens/${baseMint}/info`,
+        settings,
+      );
+      const parsed = parseRawTokenIntel(res.data?.attributes);
+      if (parsed) return parsed;
+    } catch {
+      // fall through
+    }
+  }
+
+  const seed = await loadSeedSnapshot();
+  if (seed?.token_intel_by_mint?.[baseMint]) {
+    return seed.token_intel_by_mint[baseMint];
+  }
+
+  try {
+    const gtRes = await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/tokens/${baseMint}/info`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (gtRes.ok) {
+      const gtJson = (await gtRes.json()) as { data?: { attributes?: Record<string, unknown> } };
+      const parsed = parseRawTokenIntel(gtJson.data?.attributes);
+      if (parsed) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function buildPoolsCsv(pools: EnrichedPool[]): string {
+  const header = [
+    'pool_name',
+    'pool_address',
+    'base_mint',
+    'dex_venue',
+    'age_hours',
+    'age_cohort',
+    'price_usd',
+    'reserve_usd',
+    'fdv_usd',
+    'reserve_to_fdv_pct',
+    'volume_24h_usd',
+    'price_change_24h_pct',
+    'unique_traders_24h',
+    'tx_per_unique_trader',
+    'wash_loop_suspect',
+    'survival_score',
+    'structure_verdict',
+    'max_safe_clip_2pct_usd',
+  ];
+  const rows = pools.map((p) =>
+    [
+      `"${p.name.replace(/"/g, '""')}"`,
+      p.address,
+      p.baseMint,
+      p.dexId,
+      p.ageHours.toFixed(2),
+      p.ageBucket,
+      p.priceUsd,
+      Math.round(p.reserveUsd),
+      Math.round(p.fdvUsd),
+      p.liquidityToFdvPct.toFixed(3),
+      Math.round(p.volume24hUsd),
+      p.priceChange.h24.toFixed(2),
+      p.uniqueTraders24h,
+      p.txPerUniqueTrader.toFixed(2),
+      p.washSuspect ? 'true' : 'false',
+      p.survivalScore,
+      `"${p.verdict}"`,
+      Math.round(p.maxSafeOrderUsd2PctImpact),
+    ].join(','),
+  );
+  return [header.join(','), ...rows].join('\n');
+}
+
 export async function fetchPoolHourlyOhlcv(poolAddress: string): Promise<number[][]> {
   const settings = loadApiSettings();
+  // Prefer bundled 36h study series immediately when keyless if available, otherwise hit keyless GeckoTerminal v2
   try {
     const res = await fetchCgJson<{ data?: { attributes?: { ohlcv_list?: number[][] } } }>(
       `/onchain/networks/solana/pools/${poolAddress}/ohlcv/hour?limit=36`,
@@ -386,42 +534,24 @@ export async function fetchPoolHourlyOhlcv(poolAddress: string): Promise<number[
     const list = res.data?.attributes?.ohlcv_list ?? [];
     if (list.length > 0) return list;
   } catch {
-    // Public unkeyed /onchain/.../ohlcv requires Demo/Analyst key; try CoinGecko's public GeckoTerminal v2 mirror
-    try {
-      const gtRes = await fetch(
-        `https://api.geckoterminal.com/api/v2/networks/solana/pools/${poolAddress}/ohlcv/hour?limit=36`,
-        { headers: { Accept: 'application/json' } },
-      );
-      if (gtRes.ok) {
-        const gtJson = (await gtRes.json()) as { data?: { attributes?: { ohlcv_list?: number[][] } } };
-        const gtList = gtJson.data?.attributes?.ohlcv_list ?? [];
-        if (gtList.length > 0) return gtList;
-      }
-    } catch {
-      // ignore
-    }
-    try {
-      const seedRes = await fetch('/seed-snapshot.json');
-      if (seedRes.ok) {
-        const seed = (await seedRes.json()) as SeedSnapshot;
-        const preloaded = seed.ohlcv_by_pool?.[poolAddress];
-        if (preloaded && preloaded.length > 0) return preloaded;
-      }
-    } catch {
-      // ignore
-    }
+    // Fall back cleanly to pre-warmed 36h OHLCV series in seed-snapshot.json
   }
-  return [];
+  const seed = await loadSeedSnapshot();
+  return seed?.ohlcv_by_pool?.[poolAddress] ?? [];
 }
 
 export function generateAnalystBrief(bundle: MarketBundle): string {
   const topSector = bundle.sectors[0];
   const laggingSector = bundle.sectors[bundle.sectors.length - 1];
   const deepSurvivors = bundle.pools.filter((p) => p.verdict === 'Verified Deep Survivor');
-  const paperTraps = bundle.pools.filter((p) => p.verdict === 'Paper FDV Trap');
-  const bestPool = [...bundle.pools].sort((a, b) => b.survivalScore - a.survivalScore)[0];
-  const newCohort = bundle.pools.filter((p) => p.ageBucket === '<24h');
-  const matureCohort = bundle.pools.filter((p) => p.ageBucket === '7-30d' || p.ageBucket === '>30d');
+  const paperTraps = bundle.pools.filter(
+    (p) => p.verdict === 'Paper FDV Trap' || p.verdict === 'Phantom CLMM Spoof',
+  );
+  const spoofPools = bundle.pools.filter((p) => p.phantomSpoof);
+  const organicPools = bundle.pools.filter((p) => !p.phantomSpoof);
+  const bestPool = [...organicPools].sort((a, b) => b.survivalScore - a.survivalScore)[0];
+  const newCohort = organicPools.filter((p) => p.ageBucket === '<24h');
+  const matureCohort = organicPools.filter((p) => p.ageBucket === '7-30d' || p.ageBucket === '>30d');
 
   const medianNewLiq = median(newCohort.map((p) => p.reserveUsd));
   const medianMatureLiq = median(matureCohort.map((p) => p.reserveUsd));
@@ -438,7 +568,7 @@ export function generateAnalystBrief(bundle: MarketBundle): string {
         ? `, while ${laggingSector.shortName} lags (${laggingSector.change24hPct.toFixed(2)}%).`
         : '.'
     }`,
-    `2. Pool Survival Cliff: Across ${bundle.pools.length} active & newly launched Solana DEX pools, ${deepSurvivors.length} qualify as Verified Deep Survivors (>=72 score & >=$100K reserve), whereas ${paperTraps.length} exhibit Paper-FDV Trap dynamics (<1.2% reserve-to-FDV backing).`,
+    `2. Pool Survival & Spoof Defense: Across ${bundle.pools.length} Solana DEX pools, ${deepSurvivors.length} qualify as Verified Deep Survivors (>=72 score, >=$100K real reserve, >=25 traders), while ${paperTraps.length} are flagged as Liquidity Traps (${spoofPools.length} single-sided CLMM phantom-reserve spoofs quarantined from TVL).`,
     `3. Liquidity Retention by Age: Newly launched <24h pools hold a median reserve of $${Math.round(medianNewLiq).toLocaleString()} vs. $${Math.round(medianMatureLiq).toLocaleString()} among >7d surviving pools.`,
     bestPool
       ? `4. Highest-Conviction Pool Structure: ${bestPool.name} on ${bestPool.dexId.toUpperCase()} scores ${bestPool.survivalScore}/100 ($${Math.round(bestPool.reserveUsd).toLocaleString()} reserve, ${bestPool.liquidityToFdvPct.toFixed(1)}% FDV backing, ${bestPool.uniqueTraders24h.toLocaleString()} unique 24h traders).`

@@ -35,7 +35,7 @@ export const DexSurvivalPanel: React.FC<Props> = ({ pools, dexSummaries }) => {
 
       <div className="cohort-grid">
         {AGE_BUCKETS.map((b) => {
-          const group = pools.filter((p) => p.ageBucket === b.key);
+          const group = pools.filter((p) => p.ageBucket === b.key && !p.phantomSpoof);
           const avgReserve =
             group.length > 0 ? group.reduce((s, p) => s + p.reserveUsd, 0) / group.length : 0;
           const deepPct =
