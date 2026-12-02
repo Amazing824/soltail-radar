@@ -124,7 +124,7 @@ export function enrichPool(raw: RawOnchainPool, sourceBucket: 'trending' | 'newl
   let verdict: EnrichedPool['verdict'] = 'Thin Liquidity Watch';
   if (phantomSpoof) {
     verdict = 'Phantom CLMM Spoof';
-  } else if (fdvUsd > 1_000_000 && liquidityToFdvPct < 1.2) {
+  } else if (fdvUsd > 1_000_000 && liquidityToFdvPct < 1.2 && reserveUsd < 250_000) {
     verdict = 'Paper FDV Trap';
   } else if (survivalScore >= 72 && reserveUsd >= 100_000 && uniqueTraders24h >= 25) {
     verdict = 'Verified Deep Survivor';

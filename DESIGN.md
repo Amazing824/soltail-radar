@@ -10,7 +10,7 @@ Cockpit-dense institutional research terminal (Density: 8, Variance: 6, Motion: 
 - **Alabaster Ink** (`#F4F4F5`) — Primary headline and metric readout text
 - **Muted Pewter** (`#9499A3`) — Secondary analytical labels and prose
 - **Hairline Divider** (`rgba(255, 255, 255, 0.08)`) — Structural 1px borders
-- **SignalJade** (`#14B886`) — Single primary accent for active states, focus rings, and survivor signals (saturation < 80%, zero neon glow)
+- **Signal Jade** (`#14B886`) — Single primary accent for active states, focus rings, and survivor signals (saturation < 80%, zero neon glow)
 - **Semantic Risk Amber / Coral** (`#D97706` / `#E11D48`) — Strictly reserved for liquidity-trap warnings and negative drawdowns
 
 ## 3. Typography Rules

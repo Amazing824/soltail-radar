@@ -342,7 +342,7 @@ export const PoolInspector: React.FC<Props> = ({ pool, orderUsd }) => {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button type="button" className="btn" onClick={handleCopyEmbed} style={{ flex: 1 }}>
           {copiedEmbed ? <Check size={15} /> : <Code2 size={15} />}
-          {copiedEmbed ? 'Copied iframe Embed' : 'Copy Writer Embed'}
+          {copiedEmbed ? 'Copied iframe Embed' : 'Copy Live Embed'}
         </button>
         <a
           className="btn"

@@ -222,7 +222,11 @@ export const App: React.FC = () => {
   const over1mFdvPools = bundle?.pools.filter((p) => !p.phantomSpoof && p.fdvUsd >= 1_000_000) ?? [];
   const over1mTrapPct =
     over1mFdvPools.length > 0
-      ? Math.round((over1mFdvPools.filter((p) => p.liquidityToFdvPct < 1.2).length / over1mFdvPools.length) * 100)
+      ? Math.round(
+          (over1mFdvPools.filter((p) => p.liquidityToFdvPct < 1.2 && p.reserveUsd < 250_000).length /
+            over1mFdvPools.length) *
+            100,
+        )
       : 0;
   const totalTrackedReserve =
     bundle?.pools.filter((p) => !p.phantomSpoof).reduce((s, p) => s + p.reserveUsd, 0) ?? 0;
